@@ -1,0 +1,46 @@
+name: Teşhis (e-Devlet sayfa yapısı)
+
+on:
+  workflow_dispatch:
+    inputs:
+      yollar:
+        description: "İncelenecek yollar (boşlukla ayırın)"
+        required: false
+        default: ""
+  # Ayrıştırıcıda değişiklik yapılan geliştirme dallarında otomatik deneme taraması (varsayılan dal hariç).
+  push:
+    branches-ignore: ["main"]
+    paths: ["tarayici/**", ".github/workflows/teshis.yml"]
+
+jobs:
+  teshis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - if: github.event_name == 'workflow_dispatch'
+        env:
+          YOLLAR: ${{ github.event.inputs.yollar }}
+        run: python -m tarayici.teshis $YOLLAR
+      # Kaydetmeden tam deneme taraması; sonuç indirilebilir dosya (artifact) olarak saklanır.
+      - name: Deneme taraması (kaydedilmez)
+        run: |
+          python -m tarayici --veri-dizini "$RUNNER_TEMP/deneme" --olay-dosyasi "$RUNNER_TEMP/deneme/olaylar_yeni.json"
+          # Sonucu kayda da yaz (indirme engelli ortamlardan okunabilsin): belediye başına bir satır
+          python - <<'PY'
+          import json, os
+          d = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "deneme", "durum.json")))["belediyeler"]
+          for slug, b in d.items():
+              print("DURUM\t" + json.dumps({"slug": slug, "ad": b["ad"], "il": b["il"], "tur": b["tur"],
+                    "h": {k: v["baslik"] for k, v in b["hizmetler"].items()}}, ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deneme-taramasi
+          path: ${{ runner.temp }}/deneme/
+          retention-days: 3

@@ -1,0 +1,139 @@
+"""Önceki durum ile yeni tarama sonucunu karşılaştırıp olay üretir.
+
+Ağ erişimi yoktur; sadece veri yapıları üzerinde çalışır, bu yüzden kolay test edilir.
+"""
+
+from dataclasses import dataclass, field
+
+from .ayristir import AYRISTIRICI_SURUMU, Hizmet
+from .metin import sadelestir
+
+BELEDIYE_EKLENDI = "BELEDIYE_EKLENDI"
+BELEDIYE_CIKARILDI = "BELEDIYE_CIKARILDI"
+HIZMET_EKLENDI = "HIZMET_EKLENDI"
+HIZMET_KALDIRILDI = "HIZMET_KALDIRILDI"
+HIZMET_ADI_DEGISTI = "HIZMET_ADI_DEGISTI"
+
+
+@dataclass
+class BelediyeSonucu:
+    slug: str
+    ad: str
+    il: str
+    tur: str
+    url: str
+    hizmetler: list[Hizmet] | None  # None: sayfa okunamadı
+    hata: str | None = None
+
+
+@dataclass
+class TaramaSonucu:
+    zaman: str
+    taranan_iller: set[str]  # il listesi başarıyla okunan iller
+    belediyeler: list[BelediyeSonucu]
+    hatalar: list[dict] = field(default_factory=list)
+
+
+def _olay(tur, zaman, onceki, bel, **ek):
+    return {"tur": tur, "tespit": zaman, "onceki": onceki,
+            "belediye": bel["slug"], "belediye_adi": bel["ad"], "il": bel["il"], **ek}
+
+
+def yazim_farki_mi(olay: dict) -> bool:
+    """Sadece yazımı değişen hizmet adı (örn. 'Sureti(Rayiç' -> 'Sureti (Rayiç') gerçek bir değişiklik değildir."""
+    return (olay["tur"] == HIZMET_ADI_DEGISTI and "eski_anahtar" not in olay
+            and sadelestir(olay.get("eski", "")) == sadelestir(olay.get("yeni", "")))
+
+
+def uygula(durum: dict, sonuc: TaramaSonucu) -> tuple[dict, list[dict], list[dict]]:
+    """Durumu günceller. (yeni_durum, olaylar, hatalar) döner.
+
+    İlk taramada (durum boşken) olay üretilmez; bu tarama başlangıç noktasıdır.
+    """
+    ilk_tarama = not durum.get("belediyeler")
+    # Ayrıştırıcı değiştiyse hizmet farkları okuma farkıdır, gerçek değişiklik değildir.
+    yeniden_baz = not ilk_tarama and durum.get("ayristirici_surumu", AYRISTIRICI_SURUMU) != AYRISTIRICI_SURUMU
+    eski = durum.get("belediyeler", {})
+    yeni = {slug: dict(b) for slug, b in eski.items()}
+    olaylar: list[dict] = []
+    hatalar = list(sonuc.hatalar)
+    z = sonuc.zaman
+    gorulen: set[str] = set()
+
+    for b in sonuc.belediyeler:
+        gorulen.add(b.slug)
+        onceki_kayit = eski.get(b.slug)
+        meta = {"slug": b.slug, "ad": b.ad, "il": b.il}
+
+        if b.hizmetler is None:
+            hatalar.append({"belediye": b.slug, "hata": b.hata or "sayfa okunamadı"})
+            if onceki_kayit is None:
+                continue  # Hiç okunamamış yeni belediye: bir sonraki taramada denenir.
+            yeni[b.slug] = {**onceki_kayit, "son_hata": z}
+            continue
+
+        if onceki_kayit is None:
+            yeni[b.slug] = {
+                "ad": b.ad, "il": b.il, "tur": b.tur, "url": b.url,
+                "ilk_goruldu": z, "son_basarili_tarama": z,
+                "hizmetler": {h.anahtar: {"baslik": h.baslik, "url": h.url, "ilk_goruldu": z}
+                              for h in b.hizmetler},
+            }
+            if not ilk_tarama:
+                olaylar.append(_olay(BELEDIYE_EKLENDI, z, None, meta, hizmet_sayisi=len(b.hizmetler)))
+            continue
+
+        eski_hizmetler = onceki_kayit.get("hizmetler", {})
+        if not b.hizmetler and eski_hizmetler:
+            # Tüm hizmetlerin aynı anda kaybolması büyük ihtimalle sayfa/okuma sorunudur.
+            hatalar.append({"belediye": b.slug, "hata": "hiç hizmet bulunamadı (önceki durum korundu)"})
+            yeni[b.slug] = {**onceki_kayit, "son_hata": z}
+            continue
+
+        onceki_zaman = onceki_kayit.get("son_basarili_tarama")
+        yeni_anahtarlar = {h.anahtar for h in b.hizmetler}
+        # Anahtar hizmet adından üretilir. Adı değişen hizmeti, adresi aynı kaldığı için tanırız.
+        adresle = {e["url"]: a for a, e in eski_hizmetler.items() if a not in yeni_anahtarlar}
+        yeni_hizmetler: dict[str, dict] = {}
+        tasinan: set[str] = set()
+        for h in b.hizmetler:
+            e = eski_hizmetler.get(h.anahtar)
+            if e is not None:
+                # Anahtar aynıysa ad en fazla yazım olarak değişmiştir (boşluk, noktalama, büyük/küçük harf);
+                # bu bir değişiklik sayılmaz, ad sessizce güncellenir.
+                yeni_hizmetler[h.anahtar] = {**e, "baslik": h.baslik, "url": h.url}
+            elif h.url in adresle:
+                eski_anahtar = adresle.pop(h.url)
+                tasinan.add(eski_anahtar)
+                e = eski_hizmetler[eski_anahtar]
+                yeni_hizmetler[h.anahtar] = {**e, "baslik": h.baslik, "url": h.url}
+                olaylar.append(_olay(HIZMET_ADI_DEGISTI, z, onceki_zaman, meta, anahtar=h.anahtar,
+                                     eski_anahtar=eski_anahtar, eski=e["baslik"], yeni=h.baslik,
+                                     baslik=h.baslik, url=h.url))
+            else:
+                yeni_hizmetler[h.anahtar] = {"baslik": h.baslik, "url": h.url, "ilk_goruldu": z}
+                olaylar.append(_olay(HIZMET_EKLENDI, z, onceki_zaman, meta,
+                                     anahtar=h.anahtar, baslik=h.baslik, url=h.url))
+        for anahtar, e in eski_hizmetler.items():
+            if anahtar not in yeni_hizmetler and anahtar not in tasinan:
+                olaylar.append(_olay(HIZMET_KALDIRILDI, z, onceki_zaman, meta,
+                                     anahtar=anahtar, baslik=e["baslik"], url=e["url"],
+                                     ilk_goruldu=e.get("ilk_goruldu")))
+
+        kayit = {**onceki_kayit, "ad": b.ad, "il": b.il, "tur": b.tur, "url": b.url,
+                 "son_basarili_tarama": z, "hizmetler": yeni_hizmetler}
+        kayit.pop("son_hata", None)
+        yeni[b.slug] = kayit
+
+    # Listesi başarıyla okunan illerde artık görünmeyen belediyeler çıkarılmıştır.
+    for slug, kayit in eski.items():
+        if slug not in gorulen and kayit["il"] in sonuc.taranan_iller:
+            olaylar.append(_olay(BELEDIYE_CIKARILDI, z, kayit.get("son_basarili_tarama"),
+                                 {"slug": slug, "ad": kayit["ad"], "il": kayit["il"]},
+                                 hizmet_sayisi=len(kayit.get("hizmetler", {}))))
+            del yeni[slug]
+
+    if yeniden_baz:
+        olaylar = [o for o in olaylar if not o["tur"].startswith("HIZMET_")]
+    return ({"son_tarama": z, "ayristirici_surumu": AYRISTIRICI_SURUMU, "belediyeler": dict(sorted(yeni.items()))},
+            olaylar, hatalar)
