@@ -1,6 +1,17 @@
 [
  {
   "tur": "HIZMET_EKLENDI",
+  "tespit": "2026-12-17T15:12:11+00:00",
+  "onceki": "2026-12-17T08:56:43+00:00",
+  "belediye": "erzincan-belediyesi",
+  "belediye_adi": "Erzincan Belediyesi",
+  "il": "Erzincan",
+  "anahtar": "e-belediye",
+  "baslik": "e-Belediye",
+  "url": "https://www.turkiye.gov.tr/erzincan-belediyesi-ebelediye-9252"
+ },
+ {
+  "tur": "HIZMET_EKLENDI",
   "tespit": "2026-12-17T08:56:43+00:00",
   "onceki": "2026-12-17T03:34:41+00:00",
   "belediye": "inegol-belediyesi",
