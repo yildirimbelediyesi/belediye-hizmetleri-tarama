@@ -1,6 +1,17 @@
 [
  {
   "tur": "HIZMET_EKLENDI",
+  "tespit": "2026-12-17T08:56:43+00:00",
+  "onceki": "2026-12-17T03:34:41+00:00",
+  "belediye": "inegol-belediyesi",
+  "belediye_adi": "İnegöl Belediyesi",
+  "il": "Bursa",
+  "anahtar": "talep-ve-basvuru-sistemi",
+  "baslik": "Talep ve Başvuru Sistemi",
+  "url": "https://www.turkiye.gov.tr/inegol-belediyesi-talep-basvuru-sistemi-9253"
+ },
+ {
+  "tur": "HIZMET_EKLENDI",
   "tespit": "2026-12-16T10:20:29+00:00",
   "onceki": "2026-12-16T03:47:48+00:00",
   "belediye": "beysehir-belediyesi",
